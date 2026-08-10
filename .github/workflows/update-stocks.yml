@@ -50,7 +50,8 @@ jobs:
       # ── 청약 일정: 한국 기준 하루 2회(오전 10시·오후 3시)만 갱신 ────
       # 주식과 달리 청약 공고는 자주 안 바뀌므로 매 실행마다 받지 않습니다.
       # cheongyak.json 을 캐시에 보관해 두고, 갱신이 필요할 때만 새로 받습니다.
-      #  · schedule(30분): 마지막 수집이 직전 슬롯(10시/15시 KST) 전이면 그 슬롯 첫 실행에서 수집
+      #  · schedule(30분): 마지막 '성공' 수집이 직전 슬롯(10시/15시 KST) 전이면 수집.
+      #    슬롯 시각의 실행이 드롭되거나 API 가 실패했으면 성공할 때까지 이후 회차에서 계속 재시도.
       #  · push / 수동 실행: 항상 새로 수집 (인증키 등록 직후 바로 반영되도록)
       - name: 청약 일정 캐시 복원
         uses: actions/cache/restore@v4
@@ -78,10 +79,16 @@ jobs:
             const s10 = slot(10), s15 = slot(15);
             // 지금이 속한 수집 슬롯의 시작 (오늘 15시 / 오늘 10시 / 어제 15시)
             const slotStart = now >= s15 ? s15 : now >= s10 ? s10 : s15 - 864e5;
-            let last = NaN;
-            try { last = Date.parse(require("./cheongyak.json").updatedAt || ""); } catch {}
-            // 이번 슬롯 안에서 아직 안 받았으면 수집
-            process.stdout.write(!last || isNaN(last) || last < slotStart ? "true" : "false");
+            let cy = {};
+            try { cy = require("./cheongyak.json"); } catch {}
+            // updatedAt = 마지막으로 "성공한" 수집 시각. 실패한 회차는 이 값을 올리지 않으므로
+            // 10시/15시 슬롯 실행이 통째로 드롭됐든 API 가 죽어 있었든,
+            // 성공할 때까지 이후 30분 회차마다 계속 다시 시도합니다.
+            const last = Date.parse(cy.updatedAt || "");
+            const stale = !last || isNaN(last) || last < slotStart;
+            // 일부 출처만 실패(일시적)한 경우도 다음 실행에서 곧바로 재시도
+            const retry = cy.retry === true;
+            process.stdout.write(stale || retry ? "true" : "false");
           ')
           echo "fetch=$fetch" >> "$GITHUB_OUTPUT"
           echo "schedule 이벤트 → 이번 슬롯 청약 갱신 필요 = $fetch"
@@ -99,7 +106,8 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: cheongyak.json
-          key: cheongyak-${{ github.run_id }}
+          # run_attempt 까지 넣어야 같은 run 을 재실행할 때 키 충돌로 저장이 실패하지 않습니다.
+          key: cheongyak-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: 사이트 파일 모으기
         run: |

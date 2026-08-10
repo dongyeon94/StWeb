@@ -21,6 +21,7 @@
 // ============================================================
 
 import { writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 
 const KEY = (process.env.DATA_GO_KR_KEY || process.env.CHEONGYAK_API_KEY || "").trim();
 
@@ -329,10 +330,29 @@ function sortNotices(a, b) {
   return ra <= 1 ? ka.localeCompare(kb) : kb.localeCompare(ka);
 }
 
+/* ---------- 직전 수집 결과 (실패한 출처의 폴백용) ---------- */
+
+// 파일이 없거나 깨졌으면 폴백 없이 진행합니다.
+function readPrev() {
+  try {
+    return JSON.parse(readFileSync(OUT, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// 공고가 어느 수집 작업에서 온 것인지. feed 필드가 없던 예전 파일은 source·kind 로 되살립니다.
+const feedOf = (n) =>
+  n.feed ||
+  (n.source === "청약홈" ? (n.kind === "무순위" ? "줍줍" : "청약홈") : n.source);
+
 /* ---------- 메인 ---------- */
 async function main() {
   const sources = {};
   let notices = [];
+
+  const prev = readPrev();
+  const prevNotices = Array.isArray(prev?.notices) ? prev.notices : [];
 
   const jobs = [
     { name: "청약홈", fn: fetchApplyHome, needKey: true },
@@ -343,18 +363,31 @@ async function main() {
 
   for (const { name, fn, needKey } of jobs) {
     if (needKey && !KEY) {
+      // 설정 문제라 다시 시도해도 결과가 같음 → retry 대상 아님
       sources[name] = { ok: false, error: "인증키 미설정" };
       console.log(`SKIP  ${name}  — DATA_GO_KR_KEY 환경변수 없음`);
       continue;
     }
     try {
       const got = await fn();
+      got.forEach((n) => { n.feed = name; });
       notices.push(...got);
       sources[name] = { ok: true, count: got.length };
       console.log(`OK    ${name}  ${got.length}건`);
     } catch (e) {
-      sources[name] = { ok: false, error: String(e.message || e) };
-      console.log(`FAIL  ${name}  ${e.message || e}`);
+      // API 가 잠깐 죽은 것뿐일 수 있으니 직전 수집분을 그대로 물려받아
+      // 화면에서 해당 출처가 통째로 사라지지 않게 합니다. (retry 로 다음 실행에서 재시도)
+      const kept = prevNotices.filter((n) => feedOf(n) === name);
+      kept.forEach((n) => { n.feed = name; });
+      notices.push(...kept);
+      sources[name] = {
+        ok: false,
+        error: String(e.message || e),
+        retry: true,
+        ...(kept.length ? { stale: kept.length, staleSince: prev?.updatedAt || "" } : {}),
+      };
+      console.log(`FAIL  ${name}  ${e.message || e}` +
+        (kept.length ? `  — 직전 수집분 ${kept.length}건 유지` : ""));
     }
   }
 
@@ -373,19 +406,35 @@ async function main() {
     .sort(sortNotices)
     .slice(0, MAX_NOTICES);
 
-  return { updatedAt: new Date().toISOString(), sources, notices };
+  const srcVals = Object.values(sources);
+  const nowIso = new Date().toISOString();
+
+  return {
+    // 하나라도 새로 받아온 마지막 시각. 전부 실패했으면 직전 값을 유지해
+    // 워크플로가 "이번 슬롯은 아직 못 받았다"고 판단하고 다음 실행에서 재시도합니다.
+    updatedAt: srcVals.some((s) => s.ok) ? nowIso : (prev?.updatedAt || ""),
+    fetchedAt: nowIso,                              // 성공·실패 무관, 마지막 시도 시각
+    ok: srcVals.every((s) => s.ok),
+    retry: srcVals.some((s) => s.retry),            // 일시적 실패 — 다음 실행에서 바로 재시도
+    sources,
+    notices,
+  };
 }
 
 let out;
 try {
   out = await main();
 } catch (e) {
-  // 예기치 못한 오류 — 빈 결과라도 파일은 남겨 배포가 끊기지 않게 함
+  // 예기치 못한 오류 — 직전 결과라도 남겨 화면이 비지 않게 하고, 다음 실행에서 재시도
   console.log(`ERROR ${e.message || e}`);
+  const prev = readPrev();
   out = {
-    updatedAt: new Date().toISOString(),
-    sources: { _: { ok: false, error: String(e.message || e) } },
-    notices: [],
+    updatedAt: prev?.updatedAt || "",
+    fetchedAt: new Date().toISOString(),
+    ok: false,
+    retry: true,
+    sources: { _: { ok: false, error: String(e.message || e), retry: true } },
+    notices: Array.isArray(prev?.notices) ? prev.notices : [],
   };
 }
 

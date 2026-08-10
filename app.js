@@ -567,9 +567,13 @@ function renderCheongyak() {
         ([k, s]) => !s.ok && !/인증키/.test(s.error || "") && k !== "SH"
       )
     : [];
+  // 실패해도 직전 수집분(stale)을 그대로 보여주므로, 그 사실을 함께 알려 줍니다.
   const warn = failed.length
     ? `<p class="empty-msg">⚠ ${failed
-        .map(([k, s]) => `${esc(k)} 불러오기 실패 (${esc(s.error || "")})`)
+        .map(([k, s]) =>
+          `${esc(k)} 불러오기 실패 (${esc(s.error || "")})` +
+          (s.stale ? ` — 직전 수집분 ${s.stale}건 표시 중` : "")
+        )
         .join(" · ")}</p>`
     : "";
 
