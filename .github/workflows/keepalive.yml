@@ -1,0 +1,55 @@
+name: 스케줄 유지(keepalive)
+
+# GitHub 은 공개 저장소에서 60일 동안 새 커밋이 없으면
+# schedule 로 도는 워크플로를 자동으로 꺼 버립니다.
+# (Actions 가 아무리 돌아도 '저장소 활동' 으로 쳐주지 않습니다. 커밋만 인정.)
+# 이 워크플로가 매주 저장소를 깨워 두어 시세 갱신이 계속 돌게 합니다.
+on:
+  schedule:
+    - cron: "23 2 * * 1"    # 매주 월요일 KST 11:23 (혼잡하지 않은 분)
+  workflow_dispatch:
+
+permissions:
+  contents: write           # 빈 커밋 푸시용
+  actions: write            # 워크플로 재활성화용
+
+# 시세 워크플로(group: pages)와 겹치지 않도록 별도 그룹
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      # 마지막 커밋이 45일 넘게 지났을 때만 빈 커밋을 하나 밀어 넣습니다.
+      # 60일 한도보다 넉넉히 앞서므로, 이 주간 실행이 한두 번 드롭돼도 안전합니다.
+      - name: 오래 조용했으면 빈 커밋으로 깨우기
+        run: |
+          last=$(git log -1 --format=%ct)
+          age=$(( ( $(date +%s) - last ) / 86400 ))
+          echo "마지막 커밋으로부터 ${age}일 경과"
+          if [ "$age" -lt 45 ]; then
+            echo "아직 여유 있음 → 커밋 생략"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: keepalive — 스케줄 자동 비활성화 방지"
+          git push
+
+      # 위 푸시는 GITHUB_TOKEN 으로 하므로 다른 워크플로를 트리거하지 않습니다(무한 루프 없음).
+      # 보험으로 워크플로를 매주 한 번 '활성화' 상태로 눌러 둡니다.
+      # 이미 켜져 있으면 아무 일도 일어나지 않고, 꺼져 있었다면 다시 켜집니다.
+      - name: 워크플로 활성화 유지
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          for wf in update-stocks.yml keepalive.yml; do
+            gh api -X PUT "repos/$REPO/actions/workflows/$wf/enable" && echo "$wf 활성화 OK" || echo "$wf 활성화 실패(무시)"
+          done
