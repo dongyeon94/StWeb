@@ -18,9 +18,12 @@ permissions:
   id-token: write
 
 # 동시 실행 방지
+# cancel-in-progress: false — 겹치면 취소하지 말고 줄 세웁니다.
+# 실행이 1분 남짓이라 대기 비용이 거의 없고, 취소된 회차가 Actions 탭에
+# 실패처럼 빨갛게 남는 것을 막습니다(수동 실행 직후 push 하면 늘 겹칩니다).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-deploy:
@@ -30,10 +33,10 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: 저장소 체크아웃
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Node 설정
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "20"
 
@@ -54,7 +57,7 @@ jobs:
       #    슬롯 시각의 실행이 드롭되거나 API 가 실패했으면 성공할 때까지 이후 회차에서 계속 재시도.
       #  · push / 수동 실행: 항상 새로 수집 (인증키 등록 직후 바로 반영되도록)
       - name: 청약 일정 캐시 복원
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: cheongyak.json
           # run_id 키는 매 실행 고유 → 항상 빗나가고, restore-keys 로 '가장 최근' 캐시를 가져옵니다.
@@ -103,7 +106,7 @@ jobs:
 
       - name: 청약 일정 캐시 저장
         if: steps.cy.outputs.fetch == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: cheongyak.json
           # run_attempt 까지 넣어야 같은 run 을 재실행할 때 키 충돌로 저장이 실패하지 않습니다.
@@ -117,12 +120,12 @@ jobs:
           [ -f sheets.json ] && cp sheets.json _site/ || true
 
       - name: Pages 설정
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: 아티팩트 업로드
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         # path 기본값은 _site
 
       - name: 배포
         id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 저장소 체크아웃
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 마지막 커밋이 45일 넘게 지났을 때만 빈 커밋을 하나 밀어 넣습니다.
       # 60일 한도보다 넉넉히 앞서므로, 이 주간 실행이 한두 번 드롭돼도 안전합니다.
