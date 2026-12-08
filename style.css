@@ -75,6 +75,9 @@ body {
 }
 .tab:hover { color: var(--text); }
 .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* 청약 탭 내부 지역 서브탭 — 그리드 한 줄 전체 차지, 메인 탭보다 살짝 작게 */
+.subtabs { grid-column: 1 / -1; margin-bottom: 4px; }
+.subtab { padding: 5px 13px; font-size: .82rem; }
 .tab-count {
   margin-left: 7px; padding: 1px 7px; border-radius: 999px;
   background: rgba(255, 255, 255, .12); font-size: .75rem; font-weight: 700;

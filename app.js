@@ -27,6 +27,7 @@ let sectorGroups = []; // 섹터별 미니 카드 [{ name, cardsHtml, count }]
 let tabOrder = [];     // [WATCH_TAB, ...그룹들, CHEONGYAK_TAB]
 let currentTab = WATCH_TAB;
 let cheongyak = null;       // cheongyak.json 내용 (또는 { __error })
+let cyRegion = "전체";       // 청약 탭 내부 지역 서브탭 (전체/서울/경기/그외)
 let sheets = null;          // sheets.json 내용 (또는 { __error })
 let testReport = null;      // 거래내역으로 계산한 현재 보유·손익 리포트 (load 시 계산)
 let stockStatusText = "";   // 주식 탭에서 보여줄 상태줄 텍스트
@@ -404,6 +405,23 @@ const STATUS_KEY = { 접수중: "open", 예정: "soon", 공고중: "posted", 마
 const KIND_KEY   = { 분양: "sale", 임대: "rent", 무순위: "extra" };
 const SRC_KEY    = { LH: "lh", 청약홈: "home", SH: "sh" };
 
+// 지역 서브탭 분류 — region 표기가 "경기"/"경기도", "서울"/"서울특별시" 등 제각각이라
+// 앞 두 글자로 판별하고, region 이 비어 있으면 주소로 보완합니다.
+const CY_REGIONS = ["전체", "서울", "경기", "그외"];
+function cyRegionOf(n) {
+  const r = String(n.region || n.address || "").trim();
+  if (r.startsWith("서울")) return "서울";
+  if (r.startsWith("경기")) return "경기";
+  return "그외";
+}
+
+function renderCyRegionTabs(counts) {
+  return `<div class="tabs subtabs" id="cy-subtabs">${CY_REGIONS.map(
+    (r) => `<button type="button" class="tab subtab${r === cyRegion ? " active" : ""}" data-region="${r}">
+      ${r}<span class="tab-count">${counts[r] || 0}</span></button>`
+  ).join("")}</div>`;
+}
+
 function cheongyakStatus(n) {
   const today = new Date().toISOString().slice(0, 10);
   if (n.applyStart && today < n.applyStart) return "예정";
@@ -526,7 +544,18 @@ function renderCheongyak() {
   }
 
   // 임대(LH 등) 공고는 조건상 해당 없음 — 카드·집계에서 모두 제외
-  const eligible = notices.filter((n) => n.kind !== "임대");
+  const allEligible = notices.filter((n) => n.kind !== "임대");
+
+  // 지역 서브탭 — 카운트는 마감 제외(실제 카드로 보이는 수) 기준
+  const regionCounts = { 전체: 0, 서울: 0, 경기: 0, 그외: 0 };
+  allEligible.forEach((n) => {
+    if (cheongyakStatus(n) === "마감") return;
+    regionCounts.전체++;
+    regionCounts[cyRegionOf(n)]++;
+  });
+  const subtabs = renderCyRegionTabs(regionCounts);
+  const eligible =
+    cyRegion === "전체" ? allEligible : allEligible.filter((n) => cyRegionOf(n) === cyRegion);
 
   // 상태별 요약 (마감 카운트는 안내용으로만 노출, 카드는 숨김)
   const tally = { 접수중: 0, 예정: 0, 공고중: 0, 마감: 0 };
@@ -556,7 +585,7 @@ function renderCheongyak() {
   const closedNote = tally.마감 ? ` · 마감 ${tally.마감} 숨김` : "";
   summary.innerHTML = `
     <div class="sum-box">
-      <span class="sum-label">청약 공고</span>
+      <span class="sum-label">청약 공고${cyRegion === "전체" ? "" : ` · ${cyRegion}`}</span>
       <span class="sum-value">${activeNotices.length}건</span>
       <span class="sum-pnl">접수중 ${tally.접수중} · 예정 ${tally.예정} · 공고중 ${tally.공고중}${closedNote}</span>
     </div>${nextBox}`;
@@ -578,8 +607,15 @@ function renderCheongyak() {
     : "";
 
   grid.innerHTML = activeNotices.length
-    ? shBanner + warn + activeNotices.map(renderNoticeCard).join("")
-    : shBanner + warn + noticeMsg("표시할 청약 공고가 없습니다", tally.마감 ? `마감된 공고 ${tally.마감}건만 있어 모두 숨김` : "");
+    ? shBanner + warn + subtabs + activeNotices.map(renderNoticeCard).join("")
+    : shBanner + warn + subtabs + noticeMsg("표시할 청약 공고가 없습니다", tally.마감 ? `마감된 공고 ${tally.마감}건만 있어 모두 숨김` : "");
+
+  grid.querySelectorAll("#cy-subtabs .subtab").forEach((b) =>
+    b.addEventListener("click", () => {
+      cyRegion = b.dataset.region;
+      renderCheongyak();
+    })
+  );
 }
 
 /* ============================================================
